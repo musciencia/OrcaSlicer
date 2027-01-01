@@ -26,6 +26,15 @@ inline bool fix_model_by_win10_sdk_gui(ModelObject &, int, GUI::ProgressDialog &
 
 #endif /* HAS_WIN10SDK */
 
+inline bool model_repair_available()
+{
+#ifdef __linux__
+    return true;
+#else
+    return is_windows10();
+#endif
+}
+
 } // namespace Slic3r
 
 #endif /* slic3r_GUI_Utils_FixModelByWin10_hpp_ */

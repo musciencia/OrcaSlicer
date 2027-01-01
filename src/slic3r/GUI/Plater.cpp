@@ -17005,7 +17005,22 @@ bool Plater::priv::can_fix_through_netfabb() const
     std::vector<int> obj_idxs, vol_idxs;
     sidebar->obj_list()->get_selection_indexes(obj_idxs, vol_idxs);
 
-#if FIX_THROUGH_NETFABB_ALWAYS
+#ifdef __linux__
+    if (obj_idxs.empty())
+        return false;
+    if (!vol_idxs.empty() && obj_idxs.size() != 1)
+        return false;
+    for (int idx : obj_idxs) {
+        if (idx < 0 || size_t(idx) >= model.objects.size())
+            continue;
+        const auto& volumes = model.objects[idx]->volumes;
+        for (size_t i = 0; i < volumes.size(); ++i)
+            if ((vol_idxs.empty() || std::find(vol_idxs.begin(), vol_idxs.end(), int(i)) != vol_idxs.end()) &&
+                !volumes[i]->mesh().stats().manifold())
+                return true;
+    }
+    return false;
+#elif FIX_THROUGH_NETFABB_ALWAYS
     // Fixing always.
     return ! obj_idxs.empty() || ! vol_idxs.empty();
 #else // FIX_THROUGH_NETFABB_ALWAYS
@@ -24776,15 +24791,15 @@ void Plater::show_object_info()
     int non_manifold_edges = 0;
     auto mesh_errors = p->sidebar->obj_list()->get_mesh_errors_info(&info_manifold, &non_manifold_edges);
 
-    #ifndef __WINDOWS__
+    #if !defined(__WINDOWS__) && !defined(__linux__)
     if (non_manifold_edges > 0) {
         info_manifold += into_u8("\n" + _L("Tips:") + "\n" +_L("\"Fix Model\" feature is currently only on Windows. Please repair the model on Snapmaker Orca(windows) or CAD softwares."));
     }
-    #endif //APPLE & LINUX
+    #endif
 
     info_manifold = "<Error>" + info_manifold + "</Error>";
     info_text += into_u8(info_manifold);
-    notify_manager->bbl_show_objectsinfo_notification(info_text, is_windows10()&&(non_manifold_edges > 0), !(p->current_panel == p->view3D));
+    notify_manager->bbl_show_objectsinfo_notification(info_text, model_repair_available()&&(non_manifold_edges > 0), !(p->current_panel == p->view3D));
 }
 
 bool Plater::show_publish_dialog(bool show)
