@@ -12,6 +12,7 @@
 #include "Geometry/ConvexHull.hpp"
 #include "GCode/PrintExtents.hpp"
 #include "GCode/Thumbnails.hpp"
+#include "GCode/TemperatureTower.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "ShortestPath.hpp"
@@ -5347,8 +5348,10 @@ LayerResult GCode::process_layer(const Print& print,
         break;
     }
     case CalibMode::Calib_Temp_Tower: {
-        auto offset = static_cast<unsigned int>(print_z / 10.001) * 5;
-        gcode += writer().set_temperature(print.calib_params().start - offset);
+        const auto& params = print.calib_params();
+        const double slice_z = object_layer ? object_layer->slice_z :
+            print_z - 0.5 * layer.height - layer.object()->slicing_parameters().object_print_z_min;
+        gcode += writer().set_temperature(temperature_tower_setpoint(params.start, params.end, slice_z));
         break;
     }
     case CalibMode::Calib_VFA_Tower: {
