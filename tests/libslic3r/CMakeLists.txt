@@ -25,6 +25,7 @@ add_executable(${_TEST_NAME}_tests
 	test_mutable_polygon.cpp
 	test_mutable_priority_queue.cpp
 	test_stl.cpp
+	test_temperature_tower.cpp
 	test_fill_spacing_zero.cpp
 	test_meshboolean.cpp
 	test_marchingsquares.cpp

@@ -186,6 +186,7 @@
 #include "Gizmos/GLGizmoMmuSegmentation.hpp"
 
 #include <libslic3r/CutUtils.hpp>
+#include <libslic3r/TemperatureTower.hpp>
 #include <wx/glcanvas.h>    // Needs to be last because reasons :-/
 #include <libslic3r/miniz_extension.hpp>
 #include "WipeTowerDialog.hpp"
@@ -18851,8 +18852,7 @@ void Plater::calib_temp(const Calib_Params& params) {
     auto obj_bb = model().objects[0]->bounding_box_exact();
     auto block_count = lround((350 - params.end) / 5 + 1);
     if(block_count > 0){
-        // add EPSILON offset to avoid cutting at the exact location where the flat surface is
-        auto new_height = block_count * 10.0 + EPSILON;
+        const double new_height = temperature_tower_cut_height(block_count);
         if (new_height < obj_bb.size().z()) {
             cut_horizontal(0, 0, new_height, ModelObjectCutAttribute::KeepLower);
         }
@@ -18862,7 +18862,7 @@ void Plater::calib_temp(const Calib_Params& params) {
     obj_bb = model().objects[0]->bounding_box_exact();
     block_count = lround((350 - params.start) / 5);
     if(block_count > 0){
-        auto new_height = block_count * 10.0 + EPSILON;
+        const double new_height = temperature_tower_cut_height(block_count);
         if (new_height < obj_bb.size().z()) {
             cut_horizontal(0, 0, new_height, ModelObjectCutAttribute::KeepUpper);
         }
