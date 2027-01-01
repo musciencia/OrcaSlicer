@@ -26,6 +26,10 @@
 #include "StepMeshDialog.hpp"
 
 #include <boost/algorithm/string.hpp>
+#ifdef __linux__
+#include "libslic3r/MeshRepair.hpp"
+#include <future>
+#endif
 #include <optional>
 #include <thread>
 #include <wx/progdlg.h>
@@ -637,7 +641,7 @@ MeshErrorsInfo ObjectList::get_mesh_errors_info(const int obj_idx, const int vol
     if (non_manifold_edges)
         *non_manifold_edges = stats.open_edges;
 
-    if (is_windows10() && !sidebar_info)
+    if (model_repair_available() && !sidebar_info && (is_windows10() || !stats.manifold()))
         tooltip += "\n" + _L("Click the icon to repair model object");
 
     return { tooltip, get_warning_icon_name(stats) };
@@ -1567,7 +1571,7 @@ void ObjectList::list_manipulation(const wxPoint& mouse_pos, bool evt_context_me
         }
         else if (col_num == colName)
         {
-            if (is_windows10() && m_objects_model->HasWarningIcon(item) &&
+            if (model_repair_available() && m_objects_model->HasWarningIcon(item) &&
                 mouse_pos.x > 2 * wxGetApp().em_unit() && mouse_pos.x < 4 * wxGetApp().em_unit())
                 fix_through_netfabb();
             else if (evt_context_menu)
@@ -5634,8 +5638,61 @@ void ObjectList::rename_item()
         update_name_in_model(item);
 }
 
+#ifdef __linux__
+// Prepare every patch before changing the object, so a failed or cancelled
+// repair leaves all its volumes and their per-face painting intact.
+static bool repair_linux_mesh(ModelObject& object, int volume_idx, ProgressDialog& progress, const wxString& message,
+                              std::string& error)
+{
+    std::vector<std::pair<ModelVolume*, TriangleMesh>> repairs;
+    try {
+        for (size_t i = 0; i < object.volumes.size(); ++i) {
+            auto* volume = object.volumes[i];
+            if ((volume_idx >= 0 && i != size_t(volume_idx)) || volume->mesh().stats().manifold())
+                continue;
+            if (!progress.Pulse(message))
+                return false;
+
+            auto task = std::async(std::launch::async, [mesh = volume->mesh_ptr()] {
+                return MeshBoolean::cgal::close_mesh_holes(*mesh);
+            });
+            while (task.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready)
+                if (!progress.Pulse(message))
+                    return false;
+
+            auto mesh = task.get();
+            if (mesh.empty()) {
+                error = _u8L("Could not close the holes without damaging the mesh.");
+                return true;
+            }
+            repairs.emplace_back(volume, std::move(mesh));
+        }
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(error) << "Model repair failed: " << e.what();
+        error = _u8L("Model repair failed.");
+        return true;
+    }
+
+    if (repairs.empty()) {
+        error = _u8L("No open edges to repair.");
+        return true;
+    }
+    for (auto& [volume, mesh] : repairs) {
+        volume->set_mesh(std::move(mesh));
+        // Caps reuse existing vertices, so the convex hull is unchanged.
+        volume->set_new_unique_id();
+    }
+    object.invalidate_bounding_box();
+    return true;
+}
+#endif
+
 void ObjectList::fix_through_netfabb()
 {
+#ifdef __linux__
+    if (!wxGetApp().plater()->can_fix_through_netfabb())
+        return;
+#endif
     // Do not fix anything when a gizmo is open. There might be issues with updates
     // and what is worse, the snapshot time would refer to the internal stack.
     if (!wxGetApp().plater()->get_view3D_canvas3D()->get_gizmos_manager().check_gizmos_closed_except(GLGizmosManager::Undefined))
@@ -5698,11 +5755,19 @@ void ObjectList::fix_through_netfabb()
             msg += "\n";
         }
 
-        plater->clear_before_change_mesh(obj_idx);
         std::string res;
+#ifdef __linux__
+        if (!repair_linux_mesh(*object(obj_idx), vol_idx, progress_dlg, msg, res))
+            return false;
+        if (!res.empty()) {
+            failed_models.emplace_back(model_name, res);
+            return true;
+        }
+#else
+        plater->clear_before_change_mesh(obj_idx);
         if (!fix_model_by_win10_sdk_gui(*(object(obj_idx)), vol_idx, progress_dlg, msg, res))
             return false;
-        //wxGetApp().plater()->changed_mesh(obj_idx);
+#endif
         object(obj_idx)->ensure_on_bed();
         plater->changed_mesh(obj_idx);
 

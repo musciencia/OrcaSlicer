@@ -1,5 +1,6 @@
 #include "Exception.hpp"
 #include "MeshBoolean.hpp"
+#include "MeshRepair.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TryCatchSignal.hpp"
 #include "libslic3r/format.hpp"
@@ -297,6 +298,47 @@ void plus(CGALMesh &A, CGALMesh &B) { _cgal_do(_cgal_union, A, B); }
 void intersect(CGALMesh &A, CGALMesh &B) { _cgal_do(_cgal_intersection, A, B); }
 bool does_self_intersect(const CGALMesh &mesh) { return CGALProc::does_self_intersect(mesh.m); }
 // BBS
+TriangleMesh close_mesh_holes(const TriangleMesh& source)
+{
+    if (source.empty() || source.stats().manifold())
+        return {};
+
+    auto converted = triangle_mesh_to_cgal(source);
+    auto& mesh = converted->m;
+    // Surface_mesh::add_face can reject inconsistent or multiply shared edges.
+    // Never "repair" a mesh by silently discarding those faces.
+    if (mesh.number_of_faces() != source.facets_count() || !CGAL::is_valid_polygon_mesh(mesh))
+        return {};
+
+    std::vector<_EpicMesh::Halfedge_index> borders;
+    CGALProc::extract_boundary_cycles(mesh, std::back_inserter(borders));
+    if (borders.empty())
+        return {};
+
+    indexed_triangle_set result = source.its;
+    for (auto border : borders) {
+        std::vector<_EpicMesh::Face_index> patch;
+        CGALProc::triangulate_hole(mesh, border, std::back_inserter(patch));
+        if (patch.empty())
+            return {};
+        for (auto face : patch) {
+            Vec3i32 triangle;
+            int i = 0;
+            for (auto vertex : mesh.vertices_around_face(mesh.halfedge(face)))
+                triangle[i++] = vertex.idx();
+            result.indices.push_back(triangle);
+        }
+    }
+
+    if (!CGAL::is_closed(mesh) || !CGAL::is_valid_polygon_mesh(mesh) || CGALProc::does_self_intersect(mesh))
+        return {};
+
+    TriangleMesh repaired(std::move(result));
+    if (!repaired.stats().manifold() || repaired.stats().volume <= 0)
+        return {};
+    return repaired;
+}
+
 void segment(CGALMesh& src, std::vector<CGALMesh>& dst, double smoothing_alpha = 0.5, int segment_number=5)
 {
     typedef boost::graph_traits<_EpicMesh>::face_descriptor face_descriptor;
